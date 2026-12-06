@@ -1,0 +1,7 @@
+# Local environment and generated files
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
