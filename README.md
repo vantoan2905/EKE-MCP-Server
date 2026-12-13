@@ -1,5 +1,105 @@
 # EKE MCP Server
 
-This repository is reserved for the EKE Ops MCP server. No server implementation is available yet.
+[Model Context Protocol](https://modelcontextprotocol.io) server for EKE Ops. It lets an MCP client, such as Claude or an agent, list and read documents, ask questions over them, and run OCR, always as the signed-in user and only with what that user may read.
+
+The server holds no data and makes no access decisions. Each tool calls the [EKE-Server](https://github.com/vantoan2905/EKE-Server) REST API with the caller's own bearer token, so the API's authorization policy and audit log apply exactly as they do to the UI. Tools never accept a user or tenant as an argument.
+
+```mermaid
+flowchart LR
+    C([MCP client]) -->|"MCP + Bearer token"| M[EKE-MCP-Server]
+    M -->|"GET /auth/me: verify token"| A[EKE-Server API]
+    M -->|"same token"| A
+    A --> P[Authorization policy and audit]
+    P --> DB[(PostgreSQL)]
+    A --> O[OCR via EKE-Skd]
+```
+
+## Tools
+
+All tools are read-only.
+
+| Tool | Calls | Returns |
+| --- | --- | --- |
+| `whoami` | `GET /api/v1/auth/me` | Account id, email and display name |
+| `list_documents` | `GET /api/v1/documents` | Readable documents: id, title, version, classification |
+| `read_document(document_id)` | `GET /api/v1/documents/{id}` | Document and its text chunks |
+| `ask(question, top_k=5)` | `POST /api/v1/chat/ask` | Answer, citations and `answer_mode`; abstains without authorized evidence |
+| `recognize_image(image_base64)` | `POST /api/v1/ocr/recognize` | Text, regions with confidence and polygons |
+
+API errors become tool errors with a short message: 401 "Not authenticated", 403 "Access denied", 404 "Not found, or you are not allowed to read it". A document the user may not read is indistinguishable from one that does not exist. Document text, answers and OCR output are returned as data; the server's instructions tell the model not to follow directions found in them.
+
+`ask` and `recognize_image` need an EKE-Server version with `/chat/ask` and `/ocr/recognize`, currently on its `feature/langgraph-rag` branch. `recognize_image` returns "HTTP 503 (OCR engine unavailable)" when the API host has no Tesseract.
+
+## Authentication
+
+Get an EKE token by logging in to EKE-Server (`POST /api/v1/auth/login`) with an account linked to a document identity. Tokens expire after eight hours and stop working at once after logout.
+
+- **stdio** (one local user): the server uses `EKE_API_TOKEN` for every call.
+- **Streamable HTTP** (several users): every HTTP request must send `Authorization: Bearer <token>`. The server checks the token with `GET /auth/me` before running any tool, answers 401 otherwise, and forwards the same token to the API. `EKE_API_TOKEN` is ignored. OAuth protected resource metadata is published at `/.well-known/oauth-protected-resource`, naming EKE-Server as the authorization server.
+
+If the API cannot be reached, token checks fail and requests are rejected.
+
+## Run
+
+Requires Python 3.12+ and a running EKE-Server. Configuration comes from environment variables; see [.env.example](.env.example).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EKE_API_URL` | `http://127.0.0.1:8000` | EKE-Server base URL |
+| `EKE_API_TIMEOUT` | `60` | Seconds per API call |
+| `EKE_MCP_TRANSPORT` | `stdio` | `stdio` or `streamable-http` |
+| `EKE_API_TOKEN` | | stdio only: the user's EKE token |
+| `EKE_MCP_HOST`, `EKE_MCP_PORT` | `127.0.0.1`, `8100` | HTTP listen address |
+| `EKE_MCP_PUBLIC_URL` | `http://<host>:<port>` | URL clients use for this server |
+| `EKE_AUTH_SERVER_URL` | `EKE_API_URL` | EKE-Server URL as clients reach it, if `EKE_API_URL` is internal |
+
+### stdio
+
+```bash
+uv sync
+EKE_API_TOKEN=<token> uv run eke-mcp-server
+```
+
+To use it from Claude Code:
+
+```bash
+claude mcp add eke-ops --env EKE_API_URL=http://127.0.0.1:8000 --env EKE_API_TOKEN=<token> \
+  -- uv --directory /path/to/EKE-MCP-Server run eke-mcp-server
+```
+
+The token gives the client the same access as the user. Keep it out of shared files and version control.
+
+### Streamable HTTP
+
+```bash
+EKE_MCP_TRANSPORT=streamable-http uv run eke-mcp-server
+```
+
+The endpoint is `http://127.0.0.1:8100/mcp`. Clients add their own `Authorization: Bearer <token>` header, for example:
+
+```bash
+claude mcp add --transport http eke-ops http://127.0.0.1:8100/mcp --header "Authorization: Bearer <token>"
+```
+
+On localhost the server rejects requests whose `Host` or `Origin` is not local (DNS rebinding protection). Serve it over HTTPS behind a proxy when it is reachable from other machines.
+
+### Docker
+
+The image runs streamable HTTP on port 8100 as an unprivileged user. `compose.yaml` joins the `eke-network` of the EKE Ops stack and reaches the API as `http://api:8000`:
+
+```bash
+docker compose up --build -d
+```
+
+Start the API first, with the same `EKE_NETWORK_NAME`. Set `EKE_MCP_PUBLIC_URL` and `EKE_AUTH_SERVER_URL` to the addresses clients use.
+
+## Develop
+
+```bash
+uv sync
+uv run pytest
+```
+
+Tests use an in-process fake of the EKE API: tools and error mapping over an in-memory MCP session, and token checks over a real streamable HTTP server. The server was also tested against a real EKE-Server (`feature/langgraph-rag`) with the demo data: two users saw different documents and citations, a forbidden document returned "Not found" and was audited as `department_denied`, and a token stopped working after logout.
 
 Use `dev` for integration and testing, and `master` for stable changes.

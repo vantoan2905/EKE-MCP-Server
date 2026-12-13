@@ -1,0 +1,14 @@
+services:
+  mcp:
+    build: .
+    environment:
+      EKE_API_URL: ${EKE_API_URL:-http://api:8000}
+      EKE_MCP_PUBLIC_URL: ${EKE_MCP_PUBLIC_URL:-http://127.0.0.1:8100}
+      EKE_AUTH_SERVER_URL: ${EKE_AUTH_SERVER_URL:-http://127.0.0.1:8000}
+    ports:
+      - "${MCP_BIND_ADDRESS:-127.0.0.1}:${MCP_PORT:-8100}:8100"
+    networks: [eke-network]
+
+networks:
+  eke-network:
+    name: ${EKE_NETWORK_NAME:-eke-ops-network}
