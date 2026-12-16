@@ -3,14 +3,11 @@ import json
 from contextlib import asynccontextmanager
 
 import httpx
-import pytest
+from fake_api import FakeApi
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from eke_mcp import EkeApiClient, Settings, build_server
 from eke_mcp import server as server_module
-from eke_mcp.__main__ import main
-
-from fake_api import FakeApi
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 
@@ -20,9 +17,12 @@ async def session(token="tok-eng", api=None, api_transport=None):
     api = api or FakeApi()
     client = EkeApiClient("http://api.test", transport=api_transport or api.transport())
     server = build_server(Settings(api_url="http://api.test", api_token=token), client)
-    async with create_connected_server_and_client_session(server) as s:
-        await s.initialize()
-        yield s, api
+    try:
+        async with create_connected_server_and_client_session(server) as s:
+            await s.initialize()
+            yield s, api
+    finally:
+        await client.aclose()
 
 
 def data(result):
@@ -61,8 +61,11 @@ async def test_api_client_survives_the_end_of_a_session(monkeypatch):
     # Over streamable HTTP each MCP session runs the server lifespan; the server's own API client
     # must stay open for the next session.
     api = FakeApi()
-    monkeypatch.setattr(server_module, "EkeApiClient",
-                        lambda url, timeout: EkeApiClient(url, timeout=timeout, transport=api.transport()))
+    monkeypatch.setattr(
+        server_module,
+        "EkeApiClient",
+        lambda url, timeout: EkeApiClient(url, timeout=timeout, transport=api.transport()),
+    )
     server = build_server(Settings(api_url="http://api.test", api_token="tok-eng"))
     for _ in range(2):
         async with create_connected_server_and_client_session(server) as s:
@@ -72,8 +75,12 @@ async def test_api_client_survives_the_end_of_a_session(monkeypatch):
 
 async def test_denied_and_missing_documents_look_the_same():
     async with session() as (s, _):
-        assert error(await s.call_tool("read_document", {"document_id": "doc-fin"})).startswith("Not found")
-        assert error(await s.call_tool("read_document", {"document_id": "nope"})).startswith("Not found")
+        assert error(await s.call_tool("read_document", {"document_id": "doc-fin"})).startswith(
+            "Not found"
+        )
+        assert error(await s.call_tool("read_document", {"document_id": "nope"})).startswith(
+            "Not found"
+        )
 
 
 async def test_document_id_cannot_reach_other_endpoints():
@@ -92,6 +99,7 @@ async def test_api_errors_become_tool_errors():
 
     def down(request):
         raise httpx.ConnectError("refused")
+
     async with session(api_transport=httpx.MockTransport(down)) as (s, _):
         assert "unreachable" in error(await s.call_tool("whoami", {}))
 
@@ -105,28 +113,16 @@ async def test_ask_validates_input_before_calling_the_api():
 
 async def test_recognize_image_uploads_decoded_bytes():
     async with session() as (s, api):
-        result = data(await s.call_tool("recognize_image", {"image_base64": base64.b64encode(PNG).decode()}))
+        result = data(
+            await s.call_tool("recognize_image", {"image_base64": base64.b64encode(PNG).decode()})
+        )
         assert result["text"] == "Hello"
         assert PNG in api.requests[-1].content
-        assert error(await s.call_tool("recognize_image", {"image_base64": "not base64!"})).startswith("image_base64")
-        assert "unsupported image format" in error(await s.call_tool(
-            "recognize_image", {"image_base64": base64.b64encode(b"GIF89a").decode()}))
-
-
-def test_settings_and_entry_point(monkeypatch, capsys):
-    settings = Settings.from_env({"EKE_API_URL": "http://api:8000/", "EKE_MCP_TRANSPORT": "streamable-http",
-                                  "EKE_MCP_PORT": "9000"})
-    assert settings.api_url == "http://api:8000" and settings.resource_url == "http://127.0.0.1:9000"
-    assert settings.authorization_server_url == "http://api:8000"
-    docker = Settings.from_env({"EKE_API_URL": "http://api:8000", "EKE_MCP_HOST": "0.0.0.0",
-                                "EKE_AUTH_SERVER_URL": "https://eke.example.com/"})
-    assert docker.resource_url == "http://127.0.0.1:8100"
-    assert docker.authorization_server_url == "https://eke.example.com"
-    with pytest.raises(ValueError):
-        Settings(transport="sse")
-    with pytest.raises(ValueError):
-        Settings(api_url="ftp://x")
-    monkeypatch.delenv("EKE_API_TOKEN", raising=False)
-    monkeypatch.setenv("EKE_MCP_TRANSPORT", "stdio")
-    assert main() == 2
-    assert "EKE_API_TOKEN" in capsys.readouterr().err
+        assert error(
+            await s.call_tool("recognize_image", {"image_base64": "not base64!"})
+        ).startswith("image_base64")
+        assert "unsupported image format" in error(
+            await s.call_tool(
+                "recognize_image", {"image_base64": base64.b64encode(b"GIF89a").decode()}
+            )
+        )

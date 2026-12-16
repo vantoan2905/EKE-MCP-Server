@@ -1,4 +1,5 @@
-"""Async client for the EKE-Server REST API. Every call carries the caller's own token."""
+"""Async EKE-Server client with request-scoped bearer tokens."""
+
 from typing import Any
 from urllib.parse import quote
 
@@ -6,53 +7,82 @@ import httpx
 
 from .api_error import ApiError
 
+type JsonObject = dict[str, Any]
+
 
 class EkeApiClient:
-    """Calls ``/api/v1`` on EKE-Server.
+    """Share the HTTP connection pool while keeping caller credentials separate."""
 
-    The token is passed per call and never stored, so one client can serve many
-    users. Authorization and audit happen in the API; this client only forwards.
-    """
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout: float = 60.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._http = httpx.AsyncClient(
+            base_url=f"{base_url.rstrip('/')}/api/v1",
+            timeout=timeout,
+            transport=transport,
+            follow_redirects=False,
+        )
 
-    def __init__(self, base_url: str, *, timeout: float = 60.0, transport: httpx.AsyncBaseTransport | None = None):
-        self._http = httpx.AsyncClient(base_url=f"{base_url.rstrip('/')}/api/v1", timeout=timeout,
-                                       transport=transport, follow_redirects=False)
-
-    async def me(self, token: str) -> dict[str, Any]:
+    async def me(self, token: str) -> JsonObject:
         return await self._request("GET", "/auth/me", token)
 
-    async def list_documents(self, token: str) -> list[dict[str, Any]]:
-        return await self._request("GET", "/documents", token)
+    async def list_documents(self, token: str) -> list[JsonObject]:
+        documents = await self._request("GET", "/documents", token, response_type=list)
+        if not all(isinstance(document, dict) for document in documents):
+            raise ApiError(502, "Invalid document list")
+        return documents
 
-    async def read_document(self, token: str, document_id: str) -> dict[str, Any]:
+    async def read_document(self, token: str, document_id: str) -> JsonObject:
         if not document_id or document_id in (".", "..") or len(document_id) > 256:
             raise ApiError(404, "invalid document id")
-        return await self._request("GET", f"/documents/{quote(document_id, safe='')}", token)
+        path = f"/documents/{quote(document_id, safe='')}"
+        return await self._request("GET", path, token)
 
-    async def ask(self, token: str, question: str, top_k: int) -> dict[str, Any]:
-        return await self._request("POST", "/chat/ask", token, json={"question": question, "top_k": top_k})
+    async def ask(self, token: str, question: str, top_k: int) -> JsonObject:
+        body = {"question": question, "top_k": top_k}
+        return await self._request("POST", "/chat/ask", token, json=body)
 
-    async def recognize_image(self, token: str, image: bytes) -> dict[str, Any]:
+    async def recognize_image(self, token: str, image: bytes) -> JsonObject:
         files = {"file": ("image", image, "application/octet-stream")}
         return await self._request("POST", "/ocr/recognize", token, files=files)
 
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def _request(self, method: str, path: str, token: str, **kwargs: Any) -> Any:
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        token: str,
+        *,
+        response_type: type = dict,
+        **kwargs: Any,
+    ) -> Any:
         if not token:
             raise ApiError(401, "no token")
+        headers = {"Authorization": f"Bearer {token}"}
         try:
-            response = await self._http.request(method, path, headers={"Authorization": f"Bearer {token}"}, **kwargs)
+            response = await self._http.request(method, path, headers=headers, **kwargs)
         except httpx.HTTPError as exc:
             raise ApiError(0, type(exc).__name__) from exc
-        if response.is_success:
-            return response.json()
-        detail = None
+        return self._parse_response(response, response_type)
+
+    @staticmethod
+    def _parse_response(response: httpx.Response, response_type: type) -> Any:
         try:
             body = response.json()
-            if isinstance(body, dict) and isinstance(body.get("detail"), str):
-                detail = body["detail"]
-        except ValueError:
-            pass
-        raise ApiError(response.status_code, detail)
+        except ValueError as exc:
+            if response.is_success:
+                raise ApiError(502, "Invalid JSON from EKE-Server") from exc
+            raise ApiError(response.status_code) from exc
+
+        if not response.is_success:
+            detail = body.get("detail") if isinstance(body, dict) else None
+            raise ApiError(response.status_code, detail if isinstance(detail, str) else None)
+        if not isinstance(body, response_type):
+            raise ApiError(502, "Unexpected response from EKE-Server")
+        return body

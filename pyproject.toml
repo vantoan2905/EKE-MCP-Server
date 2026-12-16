@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "MCP server exposing authorized EKE Ops tools through the EKE-Server API"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["mcp>=1.30,<2", "httpx>=0.28,<1"]
+dependencies = ["mcp>=1.30,<2", "httpx>=0.28,<1", "python-dotenv>=1,<2"]
 
 [project.scripts]
 eke-mcp-server = "eke_mcp.__main__:main"
@@ -24,3 +24,11 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]

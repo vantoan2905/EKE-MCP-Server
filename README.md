@@ -28,7 +28,7 @@ All tools are read-only.
 
 API errors become tool errors with a short message: 401 "Not authenticated", 403 "Access denied", 404 "Not found, or you are not allowed to read it". A document the user may not read is indistinguishable from one that does not exist. Document text, answers and OCR output are returned as data; the server's instructions tell the model not to follow directions found in them.
 
-`ask` and `recognize_image` need an EKE-Server version with `/chat/ask` and `/ocr/recognize`, currently on its `feature/langgraph-rag` branch. `recognize_image` returns "HTTP 503 (OCR engine unavailable)" when the API host has no Tesseract.
+`ask` and `recognize_image` need an EKE-Server version with `/chat/ask` and `/ocr/recognize`. `recognize_image` returns "HTTP 503 (OCR engine unavailable)" when the API host has no Tesseract.
 
 ## Authentication
 
@@ -41,30 +41,42 @@ If the API cannot be reached, token checks fail and requests are rejected.
 
 ## Run
 
-Requires Python 3.12+ and a running EKE-Server. Configuration comes from environment variables; see [.env.example](.env.example).
+Use Python 3.12+ and a running EKE-Server. From the MCP project directory,
+create a private configuration file once. Keep an existing file and add any
+missing variables from [.env.example](.env.example).
+
+```bash
+cp -n .env.example .env
+uv sync --locked
+```
+
+Set `EKE_API_URL` in `.env` to the API base URL without `/api/v1`. The source
+checkout reads the file beside `pyproject.toml` even when launched from another
+directory. Process variables override file values. For an installed wheel, pass
+the variables through the process environment. Git and Docker exclude `.env`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `EKE_API_URL` | `http://127.0.0.1:8000` | EKE-Server base URL |
+| `EKE_API_URL` | Required | EKE-Server base URL |
 | `EKE_API_TIMEOUT` | `60` | Seconds per API call |
 | `EKE_MCP_TRANSPORT` | `stdio` | `stdio` or `streamable-http` |
 | `EKE_API_TOKEN` | | stdio only: the user's EKE token |
-| `EKE_MCP_HOST`, `EKE_MCP_PORT` | `127.0.0.1`, `8100` | HTTP listen address |
+| `EKE_MCP_HOST`, `EKE_MCP_PORT` | Required for HTTP | Listen address and port |
 | `EKE_MCP_PUBLIC_URL` | `http://<host>:<port>` | URL clients use for this server |
 | `EKE_AUTH_SERVER_URL` | `EKE_API_URL` | EKE-Server URL as clients reach it, if `EKE_API_URL` is internal |
 
 ### stdio
 
+Set `EKE_API_TOKEN` in your private `.env` or supply it through the environment.
+
 ```bash
-uv sync
-EKE_API_TOKEN=<token> uv run eke-mcp-server
+uv run eke-mcp-server
 ```
 
 To use it from Claude Code:
 
 ```bash
-claude mcp add eke-ops --env EKE_API_URL=http://127.0.0.1:8000 --env EKE_API_TOKEN=<token> \
-  -- uv --directory /path/to/EKE-MCP-Server run eke-mcp-server
+claude mcp add eke-ops -- uv --directory /path/to/EKE-MCP-Server run eke-mcp-server
 ```
 
 The token gives the client the same access as the user. Keep it out of shared files and version control.
@@ -75,7 +87,9 @@ The token gives the client the same access as the user. Keep it out of shared fi
 EKE_MCP_TRANSPORT=streamable-http uv run eke-mcp-server
 ```
 
-The endpoint is `http://127.0.0.1:8100/mcp`. Clients add their own `Authorization: Bearer <token>` header, for example:
+Clients connect to the public URL with `/mcp` appended. When binding to all
+interfaces, set `EKE_MCP_PUBLIC_URL` to the address reachable by clients.
+Each request needs its own bearer token. With the example settings, run
 
 ```bash
 claude mcp add --transport http eke-ops http://127.0.0.1:8100/mcp --header "Authorization: Bearer <token>"
@@ -85,7 +99,11 @@ On localhost the server rejects requests whose `Host` or `Origin` is not local (
 
 ### Docker
 
-The image runs streamable HTTP on port 8100 as an unprivileged user. `compose.yaml` joins the `eke-network` of the EKE Ops stack and reaches the API as `http://api:8000`:
+Compose runs streamable HTTP as an unprivileged user. It uses
+`MCP_CONTAINER_API_URL` to reach the API inside the Docker network and
+`MCP_CONTAINER_HOST` for the container listener. `MCP_BIND_ADDRESS` and
+`MCP_PORT` control the published address. Compose forwards traffic to
+`EKE_MCP_PORT` and keeps the local stdio token outside the container.
 
 ```bash
 docker compose up --build -d
@@ -93,11 +111,33 @@ docker compose up --build -d
 
 Start the API first, with the same `EKE_NETWORK_NAME`. Set `EKE_MCP_PUBLIC_URL` and `EKE_AUTH_SERVER_URL` to the addresses clients use.
 
+## Python API
+
+`Settings()` and `Settings.from_env()` read the configured environment.
+`Settings.from_env(mapping)` uses only that mapping. Passing an explicit
+`api_url` to the constructor isolates the client from local credentials.
+
+```python
+import asyncio
+
+from eke_mcp import EkeMcpServer, Settings
+
+server = EkeMcpServer(Settings.from_env())
+asyncio.run(server.run())
+```
+
+`EkeMcpServer` creates FastMCP, registers the five handlers from `EkeTools`
+and closes its own API client at shutdown. `ApiTokenVerifier` checks each
+HTTP caller through `EkeApiClient`. Applications embedding FastMCP can use
+`build_server(settings, client)` and close their injected client themselves.
+
 ## Develop
 
 ```bash
-uv sync
+uv sync --locked
 uv run pytest
+uvx ruff check src tests
+uvx ruff format --check src tests
 ```
 
 Tests use an in-process fake of the EKE API: tools and error mapping over an in-memory MCP session, and token checks over a real streamable HTTP server. The server was also tested against a real EKE-Server (`feature/langgraph-rag`) with the demo data: two users saw different documents and citations, a forbidden document returned "Not found" and was audited as `department_denied`, and a token stopped working after logout.

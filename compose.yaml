@@ -2,11 +2,14 @@ services:
   mcp:
     build: .
     environment:
-      EKE_API_URL: ${EKE_API_URL:-http://api:8000}
-      EKE_MCP_PUBLIC_URL: ${EKE_MCP_PUBLIC_URL:-http://127.0.0.1:8100}
-      EKE_AUTH_SERVER_URL: ${EKE_AUTH_SERVER_URL:-http://127.0.0.1:8000}
+      EKE_API_URL: ${MCP_CONTAINER_API_URL:?Set MCP_CONTAINER_API_URL in .env}
+      EKE_API_TIMEOUT: ${EKE_API_TIMEOUT:?Set EKE_API_TIMEOUT in .env}
+      EKE_MCP_HOST: ${MCP_CONTAINER_HOST:?Set MCP_CONTAINER_HOST in .env}
+      EKE_MCP_PORT: ${EKE_MCP_PORT:?Set EKE_MCP_PORT in .env}
+      EKE_MCP_PUBLIC_URL: ${EKE_MCP_PUBLIC_URL:-http://${MCP_BIND_ADDRESS}:${MCP_PORT}}
+      EKE_AUTH_SERVER_URL: ${EKE_AUTH_SERVER_URL:-${EKE_API_URL:?Set EKE_API_URL in .env}}
     ports:
-      - "${MCP_BIND_ADDRESS:-127.0.0.1}:${MCP_PORT:-8100}:8100"
+      - "${MCP_BIND_ADDRESS:?Set MCP_BIND_ADDRESS in .env}:${MCP_PORT:?Set MCP_PORT in .env}:${EKE_MCP_PORT}"
     networks: [eke-network]
 
 networks:
