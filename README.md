@@ -22,13 +22,15 @@ All tools are read-only.
 | --- | --- | --- |
 | `whoami` | `GET /api/v1/auth/me` | Account id, email and display name |
 | `list_documents` | `GET /api/v1/documents` | Readable documents: id, title, version, classification |
-| `read_document(document_id)` | `GET /api/v1/documents/{id}` | Document and its text chunks |
-| `ask(question, top_k=5)` | `POST /api/v1/chat/ask` | Answer, citations and `answer_mode`; abstains without authorized evidence |
+| `read_document(document_id, version_id=None)` | `GET /api/v1/documents/{id}` or `/documents/{id}/versions/{version_id}` | Current document chunks or the selected accessible revision |
+| `ask(question, top_k=5, document_id=None, version_id=None)` | `POST /api/v1/chat/ask` | Answer, citations and `answer_mode`; abstains without authorized evidence |
 | `recognize_image(image_base64)` | `POST /api/v1/ocr/recognize` | Text, regions with confidence and polygons |
 
 API errors become tool errors with a short message: 401 "Not authenticated", 403 "Access denied", 404 "Not found, or you are not allowed to read it". A document the user may not read is indistinguishable from one that does not exist. Document text, answers and OCR output are returned as data; the server's instructions tell the model not to follow directions found in them.
 
 `ask` and `recognize_image` need an EKE-Server version with `/chat/ask` and `/ocr/recognize`. `recognize_image` returns "HTTP 503 (OCR engine unavailable)" when the API host has no Tesseract.
+
+Specify both `document_id` and `version_id` for version-scoped questions. The API validates access to the requested revision and returns citations with the version identifier and PDF source coordinates when available.
 
 ## Authentication
 

@@ -36,14 +36,29 @@ class EkeApiClient:
             raise ApiError(502, "Invalid document list")
         return documents
 
-    async def read_document(self, token: str, document_id: str) -> JsonObject:
+    async def read_document(
+        self, token: str, document_id: str, version_id: str | None = None
+    ) -> JsonObject:
         if not document_id or document_id in (".", "..") or len(document_id) > 256:
             raise ApiError(404, "invalid document id")
         path = f"/documents/{quote(document_id, safe='')}"
+        if version_id is not None:
+            if not version_id or version_id in (".", "..") or len(version_id) > 256:
+                raise ApiError(404, "invalid version id")
+            path += f"/versions/{quote(version_id, safe='')}"
         return await self._request("GET", path, token)
 
-    async def ask(self, token: str, question: str, top_k: int) -> JsonObject:
+    async def ask(
+        self,
+        token: str,
+        question: str,
+        top_k: int,
+        document_id: str | None = None,
+        version_id: str | None = None,
+    ) -> JsonObject:
         body = {"question": question, "top_k": top_k}
+        if document_id is not None or version_id is not None:
+            body.update({"document_id": document_id, "version_id": version_id})
         return await self._request("POST", "/chat/ask", token, json=body)
 
     async def recognize_image(self, token: str, image: bytes) -> JsonObject:

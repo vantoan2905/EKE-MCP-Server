@@ -67,9 +67,10 @@ class EkeTools:
         document_id: Annotated[
             str, Field(description="Document id from list_documents or a citation")
         ],
+        version_id: str | None = None,
     ) -> dict[str, Any]:
         """Read a document and its chunks. Inaccessible documents appear missing."""
-        return await self._call(self._client.read_document(self._token(), document_id))
+        return await self._call(self._client.read_document(self._token(), document_id, version_id))
 
     async def ask(
         self,
@@ -79,9 +80,13 @@ class EkeTools:
         top_k: Annotated[
             int, Field(ge=1, le=20, description="Number of evidence chunks to retrieve")
         ] = 5,
+        document_id: str | None = None,
+        version_id: str | None = None,
     ) -> dict[str, Any]:
         """Return authorized excerpts with citations, or abstain when no evidence matches."""
-        return await self._call(self._client.ask(self._token(), question, top_k))
+        return await self._call(
+            self._client.ask(self._token(), question, top_k, document_id, version_id)
+        )
 
     async def recognize_image(
         self,
