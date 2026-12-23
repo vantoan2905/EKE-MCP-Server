@@ -24,11 +24,13 @@ All tools are read-only.
 | `list_documents` | `GET /api/v1/documents` | Readable documents: id, title, version, classification |
 | `read_document(document_id, version_id=None)` | `GET /api/v1/documents/{id}` or `/documents/{id}/versions/{version_id}` | Current document chunks or the selected accessible revision |
 | `ask(question, top_k=5, document_id=None, version_id=None)` | `POST /api/v1/chat/ask` | Answer, citations and `answer_mode`; abstains without authorized evidence |
+| `search(query, top_k=5, retriever=None)` | `POST /api/v1/search` | Ranked readable chunks with chunk, document and version ids; `retriever` is `keyword`, `dense` or `hybrid` |
+| `ask_agent(question, top_k=5, max_tool_calls=4, planner="heuristic")` | `POST /api/v1/agent/ask` | The server agent's cited answer, why it stopped, and its tool steps |
 | `recognize_image(image_base64)` | `POST /api/v1/ocr/recognize` | Text, regions with confidence and polygons |
 
 API errors become tool errors with a short message: 401 "Not authenticated", 403 "Access denied", 404 "Not found, or you are not allowed to read it". A document the user may not read is indistinguishable from one that does not exist. Document text, answers and OCR output are returned as data; the server's instructions tell the model not to follow directions found in them.
 
-`ask` and `recognize_image` need an EKE-Server version with `/chat/ask` and `/ocr/recognize`. `recognize_image` returns "HTTP 503 (OCR engine unavailable)" when the API host has no Tesseract.
+`ask`, `search`, `ask_agent` and `recognize_image` need an EKE-Server version with `/chat/ask`, `/search`, `/agent/ask` and `/ocr/recognize`. Because every tool forwards the caller's token, MCP clients see the same evidence as the API and UI for that user. `recognize_image` returns "HTTP 503 (OCR engine unavailable)" when the API host has no Tesseract.
 
 Specify both `document_id` and `version_id` for version-scoped questions. The API validates access to the requested revision and returns citations with the version identifier and PDF source coordinates when available.
 

@@ -79,6 +79,20 @@ class FakeApi:
             return self._read_document(path.removeprefix("/documents/"), readable)
         if request.method == "POST" and path == "/chat/ask":
             return self._ask(json.loads(request.content), readable)
+        if request.method == "POST" and path == "/search":
+            return self._search(json.loads(request.content), readable)
+        if request.method == "POST" and path == "/agent/ask":
+            body = json.loads(request.content)
+            answer = json.loads(self._ask(body, readable).content)
+            return httpx.Response(
+                200,
+                json={
+                    **answer,
+                    "answer_mode": "agent:heuristic-2",
+                    "terminated": "answered" if answer["citations"] else "abstained",
+                    "steps": [{"action": "search", "query": body["question"], "refs": []}],
+                },
+            )
         if request.method == "POST" and path == "/ocr/recognize":
             return self._recognize(request.content)
         return self._error(404, "Not Found")
@@ -122,6 +136,29 @@ class FakeApi:
         answer = " ".join(f"[{chunk['id']}] {chunk['text']}" for _, chunk in hits)
         return httpx.Response(
             200, json={"answer": answer, "citations": citations, "answer_mode": "extractive"}
+        )
+
+    @staticmethod
+    def _search(body: dict[str, Any], readable: list[dict[str, Any]]) -> httpx.Response:
+        words = body["query"].lower().split()
+        hits = [
+            {
+                "chunk_id": chunk["id"],
+                "document_id": doc["id"],
+                "version_id": None,
+                "title": doc["title"],
+                "version": doc["version"],
+                "text": chunk["text"],
+                "score": 1.0,
+                "source_locations": [],
+                "metadata": {"retriever": "keyword-ts-1"},
+            }
+            for doc in readable
+            for chunk in doc["chunks"]
+            if any(word in chunk["text"].lower() for word in words)
+        ][: body["top_k"]]
+        return httpx.Response(
+            200, json={"retriever": body.get("retriever") or "keyword", "hits": hits}
         )
 
     def _recognize(self, content: bytes) -> httpx.Response:

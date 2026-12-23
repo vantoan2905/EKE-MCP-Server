@@ -39,7 +39,15 @@ def error(result):
 async def test_tools_are_listed_read_only_with_schemas():
     async with session() as (s, _):
         tools = {t.name: t for t in (await s.list_tools()).tools}
-    assert set(tools) == {"whoami", "list_documents", "read_document", "ask", "recognize_image"}
+    assert set(tools) == {
+        "whoami",
+        "list_documents",
+        "read_document",
+        "ask",
+        "search",
+        "ask_agent",
+        "recognize_image",
+    }
     assert all(t.annotations.readOnlyHint for t in tools.values())
     assert tools["ask"].inputSchema["properties"]["top_k"]["maximum"] == 20
     assert "user_id" not in json.dumps([t.inputSchema for t in tools.values()])
@@ -55,6 +63,28 @@ async def test_tools_return_only_what_the_user_may_read():
         assert [c["chunk_id"] for c in answer["citations"]] == ["chunk-eng-1"]
         assert "10k" not in answer["answer"]
     assert {r.headers["authorization"] for r in api.requests} == {"Bearer tok-eng"}
+
+
+async def test_search_and_agent_tools_act_as_the_caller():
+    async with session() as (s, api):
+        found = data(await s.call_tool("search", {"query": "Atlas", "retriever": "hybrid"}))
+        assert found["retriever"] == "hybrid"
+        assert [hit["chunk_id"] for hit in found["hits"]] == ["chunk-eng-1"]
+        answer = data(await s.call_tool("ask_agent", {"question": "Atlas", "max_tool_calls": 2}))
+        assert [c["chunk_id"] for c in answer["citations"]] == ["chunk-eng-1"]
+        assert answer["terminated"] == "answered"
+        assert "10k" not in json.dumps(answer)
+    bodies = [json.loads(r.content) for r in api.requests if r.method == "POST"]
+    assert bodies[0] == {"query": "Atlas", "top_k": 5, "retriever": "hybrid"}
+    assert bodies[1] == {
+        "question": "Atlas",
+        "top_k": 5,
+        "max_tool_calls": 2,
+        "planner": "heuristic",
+    }
+    async with session(token="tok-fin") as (s, _):
+        found = data(await s.call_tool("search", {"query": "Atlas"}))
+        assert [hit["chunk_id"] for hit in found["hits"]] == ["chunk-fin-1"]
 
 
 async def test_api_client_survives_the_end_of_a_session(monkeypatch):

@@ -61,6 +61,25 @@ class EkeApiClient:
             body.update({"document_id": document_id, "version_id": version_id})
         return await self._request("POST", "/chat/ask", token, json=body)
 
+    async def search(
+        self, token: str, query: str, top_k: int, retriever: str | None = None
+    ) -> JsonObject:
+        body: JsonObject = {"query": query, "top_k": top_k}
+        if retriever is not None:
+            body["retriever"] = retriever
+        return await self._request("POST", "/search", token, json=body)
+
+    async def ask_agent(
+        self, token: str, question: str, top_k: int, max_tool_calls: int, planner: str
+    ) -> JsonObject:
+        body = {
+            "question": question,
+            "top_k": top_k,
+            "max_tool_calls": max_tool_calls,
+            "planner": planner,
+        }
+        return await self._request("POST", "/agent/ask", token, json=body)
+
     async def recognize_image(self, token: str, image: bytes) -> JsonObject:
         files = {"file": ("image", image, "application/octet-stream")}
         return await self._request("POST", "/ocr/recognize", token, files=files)
